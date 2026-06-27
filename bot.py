@@ -26,8 +26,8 @@ OWNER_ID = 2005746345
 ALLOWED_FILE = "allowed_users.txt"
 USER_PROMO_COOLDOWN = {}
 
-# 🧠 ბოტის მეხსიერების გლობალური ბაზა
-USER_CHAT_HISTORY = {}
+# 🧠 ბოტის ოფიციალური ნატივური ჩატ-სესიების ბაზა
+USER_CHATS = {}
 
 class HealthCheckHandler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -78,8 +78,16 @@ async def send_promo_if_needed(update: Update):
 
 SYSTEM_PROMPT = """შენ ხარ გამოცდილი ავტომობილის მექანიკოსი. ეხმარე მომხმარებლებს მანქანის დიაგნოსტიკასა და შეკეთებაში.
 პასუხები მიეცი ქართულ ენაზე, მარტივად და გასაგებად. გამოიყენე შესაბამისი ემოჯიები.
-აქტიურად გაითვალისწინე წინა შეტყობინებების კონტექსტი (Chat History). თუ მომხმარებელმა უკვე გითხრა თავისი მანქანის მოდელი, ხელახლა ნუ ჰკითხავ!
+შენ გაქვს საუბრის სრული მეხსიერება (Chat History). თუ მომხმარებელმა წინა შეტყობინებაში უკვე გითხრა თავისი მანქანის მარკა და მოდელი (მაგალითად W204 C63 AMG), კარგად დაიმახსოვრე ის და მომდევნო კითხვებზე პასუხისას ხელახლა ნუღარ ჰკითხავ რა მანქანა ჰყავს!
 თუ მომხმარებელი გთხოვს ფოტოებს ან ვიდეოებს, პასუხის ბოლოში ჩაუსვი პირდაპირი Google Images და YouTube ლინკები ინგლისური საძიებო სიტყვებით."""
+
+def get_chat_session(user_id):
+    if user_id not in USER_CHATS:
+        USER_CHATS[user_id] = client.chats.create(
+            model='gemini-2.5-flash',
+            config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT)
+        )
+    return USER_CHATS[user_id]
 
 async def check_access(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     user_id = update.effective_user.id
@@ -155,32 +163,17 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     user_message = update.message.text
     
-    # ინიციალიზაცია თუ ახალი იუზერია
-    if user_id not in USER_CHAT_HISTORY:
-        USER_CHAT_HISTORY[user_id] = []
-        
-    # მეხსიერებაში ახალი კითხვის ჩაწერა
-    USER_CHAT_HISTORY[user_id].append(types.Content(role="user", parts=[types.Part.from_text(text=user_message)]))
-    
-    # მეხსიერების ლიმიტი (ბოლო 14 შეტყობინება) RAM-ის დასაზოგად
-    if len(USER_CHAT_HISTORY[user_id]) > 14:
-        USER_CHAT_HISTORY[user_id] = USER_CHAT_HISTORY[user_id][-14:]
-        
     try:
         try: await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
         except Exception: pass
 
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
-            contents=USER_CHAT_HISTORY[user_id],
-            config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT)
-        )
+        # 🚀 ვიყენებთ გუგლის ოფიციალურ ნატივურ ჩატის სესიას
+        chat_session = get_chat_session(user_id)
+        response = chat_session.send_message(user_message)
         
-        # მეხსიერებაში ბოტის პასუხის ჩაწერა
-        USER_CHAT_HISTORY[user_id].append(types.Content(role="model", parts=[types.Part.from_text(text=response.text)]))
         await send_split_message(update, response.text)
     except Exception as e:
-        await update.message.reply_text(text=f"❌ შე成დომა: {str(e)}")
+        await update.message.reply_text(text=f"❌ შეცდომა: {str(e)}")
 
 async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_access(update, context): return
@@ -189,9 +182,6 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     temp_path = "voice_note.ogg"
     
-    if user_id not in USER_CHAT_HISTORY:
-        USER_CHAT_HISTORY[user_id] = []
-        
     try:
         try: await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
         except Exception: pass
@@ -201,22 +191,12 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with open(temp_path, "rb") as f:
             audio_bytes = f.read()
             
-        current_turn = types.Content(role="user", parts=[types.Part.from_bytes(data=audio_bytes, mime_type='audio/ogg'), types.Part.from_text(text="უპასუხე ქართულად.")])
-        request_contents = USER_CHAT_HISTORY[user_id] + [current_turn]
+        chat_session = get_chat_session(user_id)
+        response = chat_session.send_message([
+            types.Part.from_bytes(data=audio_bytes, mime_type='audio/ogg'),
+            "ეს არის მომხმარებლის ხმოვანი შეტყობინება. მოუსმინე და უპასუხე ქართულად წინა კონტექსტის გათვალისწინებით."
+        ])
         
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
-            contents=request_contents,
-            config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT)
-        )
-        
-        # არქივაცია მეხსიერებაში ტექსტურად
-        USER_CHAT_HISTORY[user_id].append(types.Content(role="user", parts=[types.Part.from_text(text="[მომხმარებლის ხმოვანი შეტყობინება]")]))
-        USER_CHAT_HISTORY[user_id].append(types.Content(role="model", parts=[types.Part.from_text(text=response.text)]))
-        
-        if len(USER_CHAT_HISTORY[user_id]) > 14:
-            USER_CHAT_HISTORY[user_id] = USER_CHAT_HISTORY[user_id][-14:]
-            
         await send_split_message(update, response.text)
     except Exception as e:
         await update.message.reply_text(text=f"❌ შეცდომა: {str(e)}")
@@ -231,9 +211,6 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     temp_path = "user_photo.jpg"
     user_caption = update.message.caption or "შეაფასე ეს ფოტო ავტომექანიკოსის ხედვით და დამისვი დიაგნოზი."
     
-    if user_id not in USER_CHAT_HISTORY:
-        USER_CHAT_HISTORY[user_id] = []
-        
     try:
         try: await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
         except Exception: pass
@@ -242,22 +219,12 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await photo_file.download_to_drive(temp_path)
         
         image = Image.open(temp_path)
-        current_turn = types.Content(role="user", parts=[image, types.Part.from_text(text=user_caption)])
-        request_contents = USER_CHAT_HISTORY[user_id] + [current_turn]
+        chat_session = get_chat_session(user_id)
+        response = chat_session.send_message([
+            image,
+            f"მომხმარებელმა გამოაგზავნა ფოტო. აღწერა: {user_caption}. უპასუხე წინა კონტექსტის გათვალისწინებით."
+        ])
         
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
-            contents=request_contents,
-            config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT)
-        )
-        
-        # არქივაცია მეხსიერებაში ტექსტურად
-        USER_CHAT_HISTORY[user_id].append(types.Content(role="user", parts=[types.Part.from_text(text=f"[გამოგზავნილია ფოტო]. აღწერა: {user_caption}")]))
-        USER_CHAT_HISTORY[user_id].append(types.Content(role="model", parts=[types.Part.from_text(text=response.text)]))
-        
-        if len(USER_CHAT_HISTORY[user_id]) > 14:
-            USER_CHAT_HISTORY[user_id] = USER_CHAT_HISTORY[user_id][-14:]
-            
         await send_split_message(update, response.text)
     except Exception as e:
         await update.message.reply_text(text=f"❌ ვერ მოხერხდა ფოტოს გაანალიზება: {str(e)}")
