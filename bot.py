@@ -2,6 +2,12 @@ import os
 import logging
 import time
 import threading
+import asyncio
+import nest_asyncio
+
+# 🛡️ ვრთავთ დამცავს, რომ სერვერზე event loop აღარასდროს გაიჭედოს
+nest_asyncio.apply()
+
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from dotenv import load_dotenv
 from PIL import Image
@@ -25,9 +31,6 @@ OWNER_ID = 2005746345
 
 ALLOWED_FILE = "allowed_users.txt"
 USER_PROMO_COOLDOWN = {}
-
-# 🧠 ბოტის ოფიციალური ნატივური ჩატ-სესიების ბაზა
-USER_CHATS = {}
 
 class HealthCheckHandler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -72,22 +75,13 @@ async def send_promo_if_needed(update: Update):
     if current_time - last_promo >= 300:
         USER_PROMO_COOLDOWN[user_id] = current_time
         await update.message.reply_text(
-            text="""📢 სანამ თქვენს კითხვაზე პასუხს მიიღებდეთ, არ დაგავიწყდეთ ჩემი არხების გამოწერა საინტერესო ავტო-ვიდეოებისთვის! 🏎️👇""",
+            text="📢 სანამ თქვენს კითხვაზე პასუხს მიიღებდეთ, არ დაგავიწყდეთ ჩემი არხების გამოწერა საინტერესო ავტო-ვიდეოებისთვის! 🏎️👇",
             reply_markup=get_promo_keyboard()
         )
 
 SYSTEM_PROMPT = """შენ ხარ გამოცდილი ავტომობილის მექანიკოსი. ეხმარე მომხმარებლებს მანქანის დიაგნოსტიკასა და შეკეთებაში.
 პასუხები მიეცი ქართულ ენაზე, მარტივად და გასაგებად. გამოიყენე შესაბამისი ემოჯიები.
-შენ გაქვს საუბრის სრული მეხსიერება (Chat History). თუ მომხმარებელმა წინა შეტყობინებაში უკვე გითხრა თავისი მანქანის მარკა და მოდელი (მაგალითად W204 C63 AMG), კარგად დაიმახსოვრე ის და მომდევნო კითხვებზე პასუხისას ხელახლა ნუღარ ჰკითხავ რა მანქანა ჰყავს!
 თუ მომხმარებელი გთხოვს ფოტოებს ან ვიდეოებს, პასუხის ბოლოში ჩაუსვი პირდაპირი Google Images და YouTube ლინკები ინგლისური საძიებო სიტყვებით."""
-
-def get_chat_session(user_id):
-    if user_id not in USER_CHATS:
-        USER_CHATS[user_id] = client.chats.create(
-            model='gemini-2.5-flash',
-            config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT)
-        )
-    return USER_CHATS[user_id]
 
 async def check_access(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     user_id = update.effective_user.id
@@ -95,9 +89,7 @@ async def check_access(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bo
     
     if user_id not in allowed_users:
         await update.message.reply_text(
-            text="""🔒 წვდომა შეზღუდულია! მოთხოვნა გაეგზავნა ბოტის მფლობელს დასადასტურებლად.
-
-👇 მანამ კი შეგიძლიათ თვალი ადევნოთ ჩემს არხებს საინტერესო ავტო-კონტენტისთვის:""",
+            text="🔒 წვდომა შეზღუდულია! მოთხოვნა გაეგზავნა ბოტის მფლობელს დასადასტურებლად.\n\n👇 მანამ კი შეგიძლიათ თვალი ადევნოთ ჩემს არხებს საინტერესო ავტო-კონტენტისთვის:",
             reply_markup=get_promo_keyboard()
         )
         
@@ -131,7 +123,7 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
         try:
             await context.bot.send_message(
                 chat_id=target_id, 
-                text="""🎉 გილოცავთ! მფლობელმა დაადასტურა თქვენი მოთხოვნა. ბოტი მზად არის მუშაობისთვის!\n\n👇 გამოიწერე ჩვენი სოციალური ქსელები:""",
+                text="🎉 გილოცავთ! მფლობელმა დაადასტურა თქვენი მოთხოვნა. ბოტი მზად არის მუშაობისთვის!\n\n👇 გამოიწერე ჩვენი სოციალური ქსელები:",
                 reply_markup=get_promo_keyboard()
             )
         except Exception: pass
@@ -144,7 +136,7 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_access(update, context): return
     await update.message.reply_text(
-        text="""🚗 ბოტი მზად არის! მომწერე ტექსტი, ხმოვანი შეტყობინება ან გამომიგზავნე ფოტო დიაგნოსტიკისთვის. 📸🎙️\n\n👇 გამოიწერე ჩემი სოციალური ქსელები საინტერესო ავტო-კონტენტისთვის:""",
+        text="🚗 ბოტი მზად არის! მომწერე ტექსტი, ხმოვანი შეტყობინება ან გამომიგზავნე ფოტო დიაგნოსტიკისთვის. 📸🎙️\n\n👇 გამოიწერე ჩემი სოციალური ქსელები საინტერესო ავტო-კონტენტისთვის:",
         reply_markup=get_promo_keyboard()
     )
 
@@ -159,18 +151,16 @@ async def send_split_message(update: Update, text: str):
 async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_access(update, context): return
     await send_promo_if_needed(update)
-    
-    user_id = update.effective_user.id
     user_message = update.message.text
-    
     try:
         try: await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
         except Exception: pass
 
-        # 🚀 ვიყენებთ გუგლის ოფიციალურ ნატივურ ჩატის სესიას
-        chat_session = get_chat_session(user_id)
-        response = chat_session.send_message(user_message)
-        
+        response = client.models.generate_content(
+            model='gemini-2.5-flash',
+            contents=user_message,
+            config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT)
+        )
         await send_split_message(update, response.text)
     except Exception as e:
         await update.message.reply_text(text=f"❌ შეცდომა: {str(e)}")
@@ -178,10 +168,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_access(update, context): return
     await send_promo_if_needed(update)
-    
-    user_id = update.effective_user.id
     temp_path = "voice_note.ogg"
-    
     try:
         try: await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
         except Exception: pass
@@ -190,13 +177,11 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await voice_file.download_to_drive(temp_path)
         with open(temp_path, "rb") as f:
             audio_bytes = f.read()
-            
-        chat_session = get_chat_session(user_id)
-        response = chat_session.send_message([
-            types.Part.from_bytes(data=audio_bytes, mime_type='audio/ogg'),
-            "ეს არის მომხმარებლის ხმოვანი შეტყობინება. მოუსმინე და უპასუხე ქართულად წინა კონტექსტის გათვალისწინებით."
-        ])
-        
+        response = client.models.generate_content(
+            model='gemini-2.5-flash',
+            contents=[types.Part.from_bytes(data=audio_bytes, mime_type='audio/ogg'), "უპასუხე ქართულად."],
+            config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT)
+        )
         await send_split_message(update, response.text)
     except Exception as e:
         await update.message.reply_text(text=f"❌ შეცდომა: {str(e)}")
@@ -206,11 +191,8 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_access(update, context): return
     await send_promo_if_needed(update)
-    
-    user_id = update.effective_user.id
     temp_path = "user_photo.jpg"
     user_caption = update.message.caption or "შეაფასე ეს ფოტო ავტომექანიკოსის ხედვით და დამისვი დიაგნოზი."
-    
     try:
         try: await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
         except Exception: pass
@@ -219,12 +201,11 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await photo_file.download_to_drive(temp_path)
         
         image = Image.open(temp_path)
-        chat_session = get_chat_session(user_id)
-        response = chat_session.send_message([
-            image,
-            f"მომხმარებელმა გამოაგზავნა ფოტო. აღწერა: {user_caption}. უპასუხე წინა კონტექსტის გათვალისწინებით."
-        ])
-        
+        response = client.models.generate_content(
+            model='gemini-2.5-flash',
+            contents=[image, user_caption],
+            config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT)
+        )
         await send_split_message(update, response.text)
     except Exception as e:
         await update.message.reply_text(text=f"❌ ვერ მოხერხდა ფოტოს გაანალიზება: {str(e)}")
@@ -232,11 +213,16 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if os.path.exists(temp_path): os.remove(temp_path)
 
 def main():
+    # 🛡️ იძულებით ვქმნით ივენთ ლუპს, რომ რენდერმა ვეღარ გათიშოს
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
     threading.Thread(target=run_health_check_server, daemon=True).start()
     app = Application.builder().token(token).build()
     
-    logger.info(f"🤖 API გასაღები იწყება: {api_key[:7]}...")
-        
     app.add_handler(CommandHandler("start", start_command))
     app.add_handler(CallbackQueryHandler(button_callback_handler))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_handler))
